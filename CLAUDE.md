@@ -4,7 +4,7 @@ This file provides guidance for AI assistants working in this repository.
 
 ## Project Overview
 
-**Woordenlijst-checker** is a Windows desktop utility (v1.6.3) that lets editors, proofreaders, and translators instantly verify Dutch spelling against the official [woordenlijst.org](https://woordenlijst.org/) database without leaving their active application. A global hotkey (default: F9) triggers a lookup of the selected word via clipboard, and a pop-up reports the result within seconds.
+**Woordenlijst-checker** is a Windows desktop utility (v1.6.4) that lets editors, proofreaders, and translators instantly verify Dutch spelling against the official [woordenlijst.org](https://woordenlijst.org/) database without leaving their active application. A global hotkey (default: F9) triggers a lookup of the selected word via clipboard, and a pop-up reports the result within seconds.
 
 **License:** GNU General Public License v3
 **Author:** Black Kite (blackkite.nl)
@@ -17,7 +17,7 @@ This file provides guidance for AI assistants working in this repository.
 
 ```
 Woordenlijst-checker/
-├── woordenlijstchecker.py   # Entire application — ~1896 lines, single file
+├── woordenlijstchecker.py   # Entire application — ~1800 lines, single file
 ├── README.md                # End-user documentation
 ├── LICENSE                  # GNU GPLv3
 ├── over.md                  # App info shown in the "Over" popup (supports markdown links)
@@ -83,22 +83,23 @@ The application runs as a system tray icon (via `pystray`) with the following me
 ### Core Word Checking
 | Function | Purpose |
 |---|---|
-| `check_word_online(word)` | Main business logic — queries the API, parses XML, returns 7-tuple |
+| `check_word_online(word)` | Main business logic — queries the API, parses XML, returns 6-tuple |
 | `_extract_woordsoort_entries(found_lemmata_block)` | Parses a single `<found_lemmata>` block and returns a list of entry dicts with `display`, `article`, `gender`, `lemma`, and optionally `is_meervoud` |
-| `get_spelling_suggestions(word)` | Calls the spellcheck endpoint; returns up to 3 suggestions as a string |
+| `get_spelling_suggestions(word)` | Calls the spellcheck endpoint; returns up to 3 deduplicated suggestions as a `' / '`-separated string |
+| `get_prefix_suggestions(word)` | Regex prefix search on `find_wordform`; returns up to 3 compound words starting with the input. For not-found input **with a hyphen** it runs *before* the spellcheck (the spellcheck ignores hyphens); otherwise it is the fallback when the spellcheck returns nothing |
 | `check_prisma_alternatief(word)` | Queries `spelling.prisma.nl` for white-list spellings; returns `(word, officiele_spelling, url, soort)` or `None`. `soort` is `'alternatief'` (white variant of a green spelling) or `'alleen_wit'` (entry with no green counterpart, only when the headword exactly matches the input) |
 
 **Return signature of `check_word_online`:**
 ```python
 (is_valid: bool, word: str, error_message: str|None, article: str|None,
- word_info: dict|None, gender: str|None, gender_info_list: list|None)
+ word_info: dict|None, gender: str|None)
 ```
 
 ### UI / Popups
 | Function | Purpose |
 |---|---|
-| `show_success_popup(word, article, word_info, gender, gender_info_list)` | Green checkmark popup, auto-closes after 3 seconds; supports homonyms, plurals, ambiguous words; shows part-of-speech abbreviation per entry |
-| `show_failure_popup(word, error_message, alternatief_info)` | Error dialog with clickable suggestion links, optional "witte spelling" result from Prisma, editable re-search field, and Yes/No buttons to open woordenlijst.org |
+| `show_success_popup(word, article, word_info, gender)` | Green checkmark popup, auto-closes after 3 seconds; supports homonyms, plurals, ambiguous words; shows part-of-speech abbreviation per entry, hyphenation and "Zie ook:" variants. Built hidden, then sized by measuring its content (min 400×160, max width 600) |
+| `show_failure_popup(word, error_message, alternatief_info)` | Error dialog with clickable suggestion links, optional Witte Boekje result from Prisma, editable re-search field, and Yes/No buttons to open woordenlijst.org. Built hidden, then sized by measuring its content (min width 450, max 600) |
 | `show_over_popup()` | "Over" dialog — reads and displays `over.md` with inline link rendering |
 | `show_help_popup()` | Help dialog — reads and displays `README.md` with inline link rendering |
 | `show_config_popup()` | Settings dialog — lets user change hotkey and reset popup position |
@@ -108,8 +109,7 @@ The application runs as a system tray icon (via `pystray`) with the following me
 ### Helper Functions
 | Function | Purpose |
 |---|---|
-| `_get_readme_path()` | Returns path to `README.md` (works for `.py` and `.exe`) |
-| `_get_over_path()` | Returns path to `over.md` (works for `.py` and `.exe`) |
+| `_get_asset_path(filename)` | Returns path to a bundled file such as `README.md` or `over.md` (works for `.py` and `.exe`) |
 | `_set_icon(window)` | Sets the app icon on a tkinter window |
 | `_render_inline(text_widget, line, link_counter)` | Renders markdown inline links in a `Text` widget |
 | `_entry_display_word(entry)` | Returns the display word for a homonym entry, using the lemma's own capitalisation |
@@ -163,7 +163,11 @@ Two response patterns are handled:
 - **Type A**: the `unitname` div contains `<span class="la">alternatief</span>` → `unitname` = witte spelling, `lref` = groene (official) spelling
 - **Type B**: the `alternatief` label appears elsewhere on the page → `lref` = witte spelling, `unitname` = groene spelling
 
-If a result is found, `show_failure_popup` displays it as a clickable link labelled **"Alternatieve witte spelling:"**. The check times out after 6 seconds and never blocks the popup.
+If a result is found, `show_failure_popup` displays it as a clickable link labelled **"Alternatieve witte spelling:"**.
+
+A third case has no *alternatief* label at all: the word is a regular Witte Boekje entry with no green counterpart (e.g. *quillaja*). It is returned with `soort='alleen_wit'` and shown as **"Wel in het Witte Boekje:"**, but only when the page's headword (`unitname`) exactly matches the input, allowing a sentence-initial capital. This check is essential: Prisma silently redirects typos to the nearest entry (*quilaja* → *quillaja*, *PH* → *pH*).
+
+The check times out after 6 seconds and never blocks the popup. Prisma results are only used for words not found in woordenlijst.org; the success popup never shows them.
 
 ---
 
@@ -224,11 +228,11 @@ Understanding the checking logic is essential before modifying `check_word_onlin
 
 6. **Sentence-initial capitals**: A word like `Fiets` (first letter uppercase, rest lowercase) is accepted and shown in lowercase in the popup — **unless** the primary lemma itself starts with a capital (e.g. `Excelfile`), in which case the original capitalisation is preserved.
 
-7. **Plural nouns**: Words found only as `<label>meervoud</label>` (plural) always get article `de`. Gender from the underlying singular lemma is propagated to the plural entry and shown in the popup as `znw. mv. (m)`, `znw. mv. (o)`, etc.
+7. **Plural nouns**: Words found only as `<label>meervoud</label>` (plural) always get article `de` and are shown as `znw. mv.` **without** a gender suffix, consistent with woordenlijst.org (the singular's gender would be misleading). Plural detection matches the XML case-insensitively, so proper-noun plurals such as *Europees Parlementsleden* are recognised.
 
 8. **Word groups** (`znw. groep`): Multi-word noun-group entries (e.g. *ziekte van Parkinson*, *ins en outs*) are extracted and displayed with their own article and gender where available. Plural word groups are marked with `is_meervoud=True` and displayed as `znw. groep mv.` with no article.
 
-9. **Homonyms**: When multiple lemma entries are found for the same word, `gender_info_list` is populated as a list of dicts and the popup renders each variant on a separate line. Each entry carries its own `lemma` key so that differing capitalisations (e.g. `weegschaal` vs. `Weegschaal`) are displayed correctly via `_entry_display_word()`.
+9. **Homonyms**: When multiple lemma entries are found for the same word, `word_info['entries']` holds one dict per entry and the popup renders each variant on a separate line. Each entry carries its own `lemma` key so that differing capitalisations (e.g. `weegschaal` vs. `Weegschaal`) are displayed correctly via `_entry_display_word()`.
 
 10. **Part-of-speech abbreviations**: Each entry is mapped to a short Dutch label (e.g. *znw.*, *bnw.*, *ww.*, *vnw.*, *naam*, *znw. groep*) via the `WOORDSOORT_PREFIXES` lookup table. Noun entries for plain singular nouns omit the *znw.* prefix to keep the popup clean.
 
@@ -245,7 +249,7 @@ Dutch nouns have grammatical gender. The code extracts this from `lemma_part_of_
 | `n` | het | o |
 | `c` (common) | de | m/v |
 | `m` + `f` combined | de | m/v |
-| plural | de | propagated from singular entry, shown as e.g. `znw. mv. (o)` |
+| plural | de | no gender shown; displayed as `znw. mv.` |
 | proper noun (`NOU-P`) | de | *naam* (no gender shown) |
 | `znw. groep` singular | de / het | shown when available |
 | `znw. groep` plural | — | no article; shown as `znw. groep mv.` |
@@ -301,17 +305,17 @@ Most functions depend on tkinter GUI, live network access, or the system clipboa
 
 ## Release Notes
 
-### Unreleased
+### v1.6.4
 - **White-list-only words**: words not in woordenlijst.org that *do* exist in the Witte Boekje without a green counterpart (e.g. *quillaja*) are now shown in the "not found" popup as **"Wel in het Witte Boekje:"** with a clickable link. Previously these Prisma results were discarded because they lack the *alternatief* label. To avoid false positives, the headword must exactly match the input (sentence-initial capital allowed): Prisma silently redirects typos to the nearest entry (*quilaja* → *quillaja*, *PH* → *pH*), and those are ignored. The existing "Alternatieve witte spelling:" path is unchanged.
 - **Popup sizing measured instead of estimated**: both the success and the "not found" popup are now built while hidden, measured with `winfo_reqwidth()`/`winfo_reqheight()`, and only then sized and shown. Previously the size was estimated from character counts and fixed pixel constants, which ignored the "Zie ook:" and hyphenation lines (e.g. *24 uursdienst* cut off *vierentwintiguursdienst*) and had not been updated for the v1.6 failure-popup redesign. Limits: success popup min 400×160 (the old effective minimum), max width 600; "not found" popup min width 450 (the old fixed width), max width 600. Content wider than 600 px is still clipped. The "not found" popup's bottom margin below the buttons is now 25 px, matching the top margin (outer frame 15 + header padding 10); the old estimate left an accidental extra gap there instead. `_bind_drag_save` is still bound only after the final geometry is set, so building and measuring cannot save a wrong popup position.
+
+### v1.6.3
+- **Compound suggestions for hyphenated words**: for not-found input containing a hyphen, the prefix search (`get_prefix_suggestions`) now runs *before* the spellcheck API. The spellcheck ignores hyphens and returned edit-distance noise (e.g. *kat-en-muis* → *kattenmuziek*), which prevented the prefix fallback from ever running; *kat-en-muis* now suggests *kat-en-muisspel*. If the prefix search finds nothing (typos such as *auto-ongeulk*), the spellcheck is used as before. Words without a hyphen are unaffected.
 
 ### v1.6.2
 - **Bugfix: gender suffix removed from plural nouns**: plural nouns were showing the singular's grammatical gender (e.g. `znw. mv. (o)`) in the success popup, which is misleading because Dutch plurals always take the article *de* regardless of singular gender. Plural nouns now show `znw. mv.` without a gender suffix, consistent with woordenlijst.org.
 - **Bugfix: plural detection failed for capitalised wordforms**: `is_plural`, `is_meervoud_in_block` and `is_also_singular` all matched the lowercased input against the raw XML without `re.IGNORECASE`, so proper-noun plurals such as *Europees Parlementsleden* were not recognised as plural and incorrectly displayed `het (o)` instead of `znw. mv.`
 - **Bugfix: gender suffix persisted in single-entry fallback render branch**: the `else`/fallback branch in `show_success_popup` (reached when `article='de'` and `gender=None`) still rendered the entry's stored gender as `(o)`. Now consistently shows `znw. mv.` across all four render paths.
-
-### v1.6.3
-- **Compound suggestions for hyphenated words**: for not-found input containing a hyphen, the prefix search (`get_prefix_suggestions`) now runs *before* the spellcheck API. The spellcheck ignores hyphens and returned edit-distance noise (e.g. *kat-en-muis* → *kattenmuziek*), which prevented the prefix fallback from ever running; *kat-en-muis* now suggests *kat-en-muisspel*. If the prefix search finds nothing (typos such as *auto-ongeulk*), the spellcheck is used as before. Words without a hyphen are unaffected.
 
 ### v1.6.1
 - **Bugfix: failure popup not shown**: removing the `gender_info_list` parameter left several 7-tuple returns in `check_word_online` uncorrected; these caused a silent `ValueError` on unpack, so the "not found" popup never appeared.
@@ -355,6 +359,6 @@ Most functions depend on tkinter GUI, live network access, or the system clipboa
 
 ## Git Workflow
 
-- **Main branch:** `master`
+- **Main branch:** `main` (leading; the maintainer uploads release files to it manually)
 - **Feature branches:** Use descriptive names; the project has no enforced branch naming convention beyond what may be imposed by the development environment.
 - Commit messages are in English (based on existing commit history: `Update woordenlijstchecker.py`, `v1.2.x`).
