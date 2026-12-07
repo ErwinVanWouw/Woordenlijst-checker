@@ -86,7 +86,7 @@ The application runs as a system tray icon (via `pystray`) with the following me
 | `check_word_online(word)` | Main business logic — queries the API, parses XML, returns 7-tuple |
 | `_extract_woordsoort_entries(found_lemmata_block)` | Parses a single `<found_lemmata>` block and returns a list of entry dicts with `display`, `article`, `gender`, `lemma`, and optionally `is_meervoud` |
 | `get_spelling_suggestions(word)` | Calls the spellcheck endpoint; returns up to 3 suggestions as a string |
-| `check_prisma_alternatief(word)` | Queries `spelling.prisma.nl` for alternative (white-list) spellings; returns `(alt_word, officiele_spelling, url)` or `None` |
+| `check_prisma_alternatief(word)` | Queries `spelling.prisma.nl` for white-list spellings; returns `(word, officiele_spelling, url, soort)` or `None`. `soort` is `'alternatief'` (white variant of a green spelling) or `'alleen_wit'` (entry with no green counterpart, only when the headword exactly matches the input) |
 
 **Return signature of `check_word_online`:**
 ```python
@@ -300,6 +300,9 @@ Most functions depend on tkinter GUI, live network access, or the system clipboa
 ---
 
 ## Release Notes
+
+### Unreleased
+- **White-list-only words**: words not in woordenlijst.org that *do* exist in the Witte Boekje without a green counterpart (e.g. *quillaja*) are now shown in the "not found" popup as **"Wel in het Witte Boekje:"** with a clickable link. Previously these Prisma results were discarded because they lack the *alternatief* label. To avoid false positives, the headword must exactly match the input (sentence-initial capital allowed): Prisma silently redirects typos to the nearest entry (*quilaja* → *quillaja*, *PH* → *pH*), and those are ignored. The existing "Alternatieve witte spelling:" path is unchanged.
 
 ### v1.6.2
 - **Bugfix: gender suffix removed from plural nouns**: plural nouns were showing the singular's grammatical gender (e.g. `znw. mv. (o)`) in the success popup, which is misleading because Dutch plurals always take the article *de* regardless of singular gender. Plural nouns now show `znw. mv.` without a gender suffix, consistent with woordenlijst.org.

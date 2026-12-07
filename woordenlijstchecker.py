@@ -779,7 +779,8 @@ def get_prefix_suggestions(word):
 # --- PRISMA ALTERNATIEVE SPELLING ---
 def check_prisma_alternatief(word):
     """Controleer of een woord een alternatieve spelling is op spelling.prisma.nl.
-    Retourneert (alternatief_woord, officiele_spelling, url) of None als er geen alternatief is."""
+    Retourneert (woord, officiele_spelling, url, soort) of None. soort is 'alternatief'
+    (witte variant van een groene spelling) of 'alleen_wit' (trefwoord zonder groene tegenhanger)."""
     try:
         base = "https://spelling.prisma.nl"
         sess = requests.Session()
@@ -810,7 +811,18 @@ def check_prisma_alternatief(word):
         type_b = not type_a and '<span class="la">alternatief</span>' in r.text
 
         if not type_a and not type_b:
-            return None
+            # Alleen tonen als het hoofdtrefwoord exact het gezochte woord is: Prisma stuurt
+            # tikfouten door naar het dichtstbijzijnde trefwoord (quilaja → quillaja, PH → pH).
+            trefwoord = html.unescape(re.sub(r'<[^>]*>', '', unitname_html).strip())
+            exact = trefwoord == word or (
+                len(word) > 1 and word[0].isupper() and word[1:].islower()
+                and trefwoord == word.lower()
+            )
+            if not exact:
+                return None
+            url = f"{base}/?id=-827&cid={cid}&unitsearch={quote(word)}"
+            print(f"[Prisma] Alleen in witte spelling: '{trefwoord}'")
+            return trefwoord, None, url, 'alleen_wit'
 
         lref_match = re.search(r'<a href="[^"]+" class="lref">([^<]+)</a>', r.text)
 
@@ -831,7 +843,7 @@ def check_prisma_alternatief(word):
 
         url = f"{base}/?id=-827&cid={cid}&unitsearch={quote(word)}"
         print(f"[Prisma] Alternatief gevonden: '{alt_word}' (officieel: {officiele_spelling})")
-        return alt_word, officiele_spelling, url
+        return alt_word, officiele_spelling, url, 'alternatief'
 
     except Exception as e:
         print(f"[Waarschuwing] Kon Prisma niet raadplegen: {e}")
@@ -1641,8 +1653,9 @@ def show_failure_popup(word, error_message=None, alternatief_info=None):
 
         # Alternatieve witte spelling (Prisma)
         if alternatief_info:
-            alt_word, _, alt_url = alternatief_info
-            tk.Label(text_frame, text="Alternatieve witte spelling:", font=("Arial", 10, "italic")).pack(anchor='w', pady=(5, 0))
+            alt_word, _, alt_url, soort = alternatief_info
+            alt_label = "Wel in het Witte Boekje:" if soort == 'alleen_wit' else "Alternatieve witte spelling:"
+            tk.Label(text_frame, text=alt_label, font=("Arial", 10, "italic")).pack(anchor='w', pady=(5, 0))
             alt_link = tk.Label(
                 text_frame, text=alt_word,
                 fg="blue", cursor="hand2", font=("Arial", 10, "underline")
