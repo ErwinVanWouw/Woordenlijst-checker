@@ -1594,9 +1594,9 @@ def show_failure_popup(word, error_message=None, alternatief_info=None):
         tk.Label(dialog, text="Wilt u het oorspronkelijke woord opzoeken?",
                  pady=5).pack(pady=(15, 0))
 
-        # Buttonsframe
+        # Buttonsframe; ondermarge 25 = bovenmarge (outer_frame 15 + interne pady koptekst 10)
         button_frame = tk.Frame(dialog)
-        button_frame.pack(pady=10)
+        button_frame.pack(pady=(10, 25))
 
         def yes_action():
             os.startfile(url_to_open)
