@@ -1262,64 +1262,13 @@ def show_success_popup(word, article=None, word_info=None, gender=None):
             lm = e.get('lemma', word)
             return lm if (lm and lm.lower() == word.lower()) else display_word
 
-        def _entry_display_len(e):
-            dw = _entry_display_word(e)
-            disp = e.get('display', '')
-            if e.get('is_meervoud'):
-                return len(f"'{dw}'  {disp} mv.")
-            elif e.get('article') and e.get('gender'):
-                return len(f"'{dw}'  {e['article']} ({e['gender']})")
-            elif e.get('article'):
-                return len(f"'{dw}'  {e['article']}")
-            elif disp:
-                return len(f"'{dw}'  {disp}")
-            return len(f"'{dw}'")
-
         varianten    = word_info.get('varianten', []) if word_info else []
         afbreking    = word_info.get('afbreking')    if word_info else None
         afbreking_vk = word_info.get('afbreking_vk') if word_info else None
 
-        if len(entries) > 1:
-            popup_height = 150 + (len(entries) - 1) * 25 + 10
-            max_line_len = max(_entry_display_len(e) for e in entries)
-        else:
-            popup_height = 160
-            entry0 = entries[0] if entries else None
-            if entry0 and entry0.get('is_meervoud'):
-                disp0 = entry0.get('display', 'znw.')
-                first_line = f"'{display_word}'  {disp0} mv."
-            elif entry0 and entry0.get('display') and not entry0.get('article'):
-                # znw. groep zonder gender, of display-only entry (ww., bw., etc.)
-                first_line = f"'{display_word}'  {entry0['display']}"
-            elif article:
-                first_line = (f"'{display_word}'  {article} ({gender})" if gender
-                              else f"'{display_word}'  {article}")
-            else:
-                disp0 = entry0.get('display') if entry0 else None
-                first_line = f"'{display_word}'  {disp0}" if disp0 else f"'{display_word}'"
-            max_line_len = max(len(first_line), len("staat in Woordenlijst.org"))
-        if varianten:
-            popup_height += 22
-        if afbreking:
-            popup_height += 18
-        if afbreking_vk and not afbreking:
-            popup_height += 18
-
-        # Bereken benodigde breedte op basis van tekstlengte
-        estimated_width = max_line_len * 8 + 200
-        min_width = 350
-        max_width = 600
-        popup_width = max(min_width, min(estimated_width, max_width))
-
-        # Positioneer pop-up (opgeslagen positie of centrum)
-        x, y = get_popup_position(popup_width, popup_height)
-        popup.geometry(f"{popup_width}x{popup_height}+{x}+{y}")
-
         # Geen resize en altijd bovenop
         popup.resizable(False, False)
         popup.attributes('-topmost', True)
-
-        _bind_drag_save(popup)
 
         # Frame voor content
         frame = tk.Frame(popup, bg='white')
@@ -1473,6 +1422,15 @@ def show_success_popup(word, article=None, word_info=None, gender=None):
                 popup.focus_set()
                 popup.bind('<Return>', lambda e: popup.destroy())
 
+        # Meet de werkelijk benodigde grootte pas nu alle inhoud is opgebouwd.
+        # Minimum 400x160 behoudt het oorspronkelijke uiterlijk bij korte inhoud.
+        popup.update_idletasks()
+        popup_width = max(400, min(popup.winfo_reqwidth(), 600))
+        popup_height = max(160, popup.winfo_reqheight())
+        x, y = get_popup_position(popup_width, popup_height)
+        popup.geometry(f"{popup_width}x{popup_height}+{x}+{y}")
+        _bind_drag_save(popup)
+
         popup.deiconify()
         auto_close[0] = popup.after(3000, popup.destroy)
 
@@ -1507,6 +1465,7 @@ def show_failure_popup(word, error_message=None, alternatief_info=None):
 
         # Custom dialog
         dialog = tk.Toplevel(root)
+        dialog.withdraw()
         dialog.title("Niet gevonden")
         dialog.resizable(False, False)
         dialog.attributes('-topmost', True)
@@ -1515,39 +1474,6 @@ def show_failure_popup(word, error_message=None, alternatief_info=None):
 
         # Invoervak tonen tenzij het een 'Gebruik ...' bericht is
         show_entry = not (error_message and error_message.startswith("Gebruik "))
-
-        # Bepaal hoogte op basis van inhoud
-        base_height = 180  # Basishoogte voor titel, knoppen en footer
-
-        # Check of er suggesties zijn
-        has_suggestions = error_message and error_message.startswith("Bedoelde u:")
-        if has_suggestions:
-            # Tel aantal suggesties
-            suggestions_text = error_message.replace("Bedoelde u:", "").strip()
-            suggestions = [s.strip() for s in suggestions_text.split('/')]
-            num_suggestions = min(len(suggestions), 3)  # Max 3
-            # Voeg 30 pixels per suggestie toe + 30 voor label "Bedoelde u:"
-            extra_height = 30 + (num_suggestions * 30)
-        elif error_message:
-            # Voor normale foutmelding zoals "Gebruik 'pH'"
-            extra_height = 30
-        else:
-            # Bij geen foutmelding
-            extra_height = 0
-
-        if alternatief_info:
-            extra_height += 50
-
-        if show_entry:
-            extra_height += 55  # Invoervak + Zoek opnieuw-knop
-
-        total_height = base_height + extra_height
-
-        # Positioneer pop-up (opgeslagen positie of centrum)
-        x, y = get_popup_position(450, total_height)
-        dialog.geometry(f"450x{total_height}+{x}+{y}")
-
-        _bind_drag_save(dialog)
 
         outer_frame = tk.Frame(dialog)
         outer_frame.pack(fill='x', padx=15, pady=(15, 0))
@@ -1693,6 +1619,15 @@ def show_failure_popup(word, error_message=None, alternatief_info=None):
         no_button.bind('<Return>', lambda e: no_action())
         yes_button.bind('<Return>', lambda e: yes_action())
         dialog.bind('<Escape>', lambda e: no_action())
+
+        # Meet de werkelijk benodigde grootte pas nu alle inhoud is opgebouwd
+        dialog.update_idletasks()
+        dialog_width = max(450, min(dialog.winfo_reqwidth(), 600))
+        dialog_height = dialog.winfo_reqheight()
+        x, y = get_popup_position(dialog_width, dialog_height)
+        dialog.geometry(f"{dialog_width}x{dialog_height}+{x}+{y}")
+        _bind_drag_save(dialog)
+        dialog.deiconify()
 
         root.wait_window(dialog)
 
