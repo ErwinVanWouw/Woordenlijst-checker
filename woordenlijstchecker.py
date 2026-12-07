@@ -23,7 +23,7 @@ from PIL import Image
 # Onderdruk waarschuwingen
 warnings.filterwarnings("ignore", category=UserWarning)
 
-VERSION = "1.6.3"
+VERSION = "1.6.4"
 
 # URL naar version.txt in de publieke repository (voor updatecontrole)
 UPDATE_CHECK_URL = "https://raw.githubusercontent.com/ErwinVanWouw/Woordenlijst-checker/master/version.txt"
@@ -779,7 +779,8 @@ def get_prefix_suggestions(word):
 # --- PRISMA ALTERNATIEVE SPELLING ---
 def check_prisma_alternatief(word):
     """Controleer of een woord een alternatieve spelling is op spelling.prisma.nl.
-    Retourneert (alternatief_woord, officiele_spelling, url) of None als er geen alternatief is."""
+    Retourneert (woord, officiele_spelling, url, soort) of None. soort is 'alternatief'
+    (witte variant van een groene spelling) of 'alleen_wit' (trefwoord zonder groene tegenhanger)."""
     try:
         base = "https://spelling.prisma.nl"
         sess = requests.Session()
@@ -810,7 +811,18 @@ def check_prisma_alternatief(word):
         type_b = not type_a and '<span class="la">alternatief</span>' in r.text
 
         if not type_a and not type_b:
-            return None
+            # Alleen tonen als het hoofdtrefwoord exact het gezochte woord is: Prisma stuurt
+            # tikfouten door naar het dichtstbijzijnde trefwoord (quilaja → quillaja, PH → pH).
+            trefwoord = html.unescape(re.sub(r'<[^>]*>', '', unitname_html).strip())
+            exact = trefwoord == word or (
+                len(word) > 1 and word[0].isupper() and word[1:].islower()
+                and trefwoord == word.lower()
+            )
+            if not exact:
+                return None
+            url = f"{base}/?id=-827&cid={cid}&unitsearch={quote(word)}"
+            print(f"[Prisma] Alleen in witte spelling: '{trefwoord}'")
+            return trefwoord, None, url, 'alleen_wit'
 
         lref_match = re.search(r'<a href="[^"]+" class="lref">([^<]+)</a>', r.text)
 
@@ -831,7 +843,7 @@ def check_prisma_alternatief(word):
 
         url = f"{base}/?id=-827&cid={cid}&unitsearch={quote(word)}"
         print(f"[Prisma] Alternatief gevonden: '{alt_word}' (officieel: {officiele_spelling})")
-        return alt_word, officiele_spelling, url
+        return alt_word, officiele_spelling, url, 'alternatief'
 
     except Exception as e:
         print(f"[Waarschuwing] Kon Prisma niet raadplegen: {e}")
@@ -1250,64 +1262,13 @@ def show_success_popup(word, article=None, word_info=None, gender=None):
             lm = e.get('lemma', word)
             return lm if (lm and lm.lower() == word.lower()) else display_word
 
-        def _entry_display_len(e):
-            dw = _entry_display_word(e)
-            disp = e.get('display', '')
-            if e.get('is_meervoud'):
-                return len(f"'{dw}'  {disp} mv.")
-            elif e.get('article') and e.get('gender'):
-                return len(f"'{dw}'  {e['article']} ({e['gender']})")
-            elif e.get('article'):
-                return len(f"'{dw}'  {e['article']}")
-            elif disp:
-                return len(f"'{dw}'  {disp}")
-            return len(f"'{dw}'")
-
         varianten    = word_info.get('varianten', []) if word_info else []
         afbreking    = word_info.get('afbreking')    if word_info else None
         afbreking_vk = word_info.get('afbreking_vk') if word_info else None
 
-        if len(entries) > 1:
-            popup_height = 150 + (len(entries) - 1) * 25 + 10
-            max_line_len = max(_entry_display_len(e) for e in entries)
-        else:
-            popup_height = 160
-            entry0 = entries[0] if entries else None
-            if entry0 and entry0.get('is_meervoud'):
-                disp0 = entry0.get('display', 'znw.')
-                first_line = f"'{display_word}'  {disp0} mv."
-            elif entry0 and entry0.get('display') and not entry0.get('article'):
-                # znw. groep zonder gender, of display-only entry (ww., bw., etc.)
-                first_line = f"'{display_word}'  {entry0['display']}"
-            elif article:
-                first_line = (f"'{display_word}'  {article} ({gender})" if gender
-                              else f"'{display_word}'  {article}")
-            else:
-                disp0 = entry0.get('display') if entry0 else None
-                first_line = f"'{display_word}'  {disp0}" if disp0 else f"'{display_word}'"
-            max_line_len = max(len(first_line), len("staat in Woordenlijst.org"))
-        if varianten:
-            popup_height += 22
-        if afbreking:
-            popup_height += 18
-        if afbreking_vk and not afbreking:
-            popup_height += 18
-
-        # Bereken benodigde breedte op basis van tekstlengte
-        estimated_width = max_line_len * 8 + 200
-        min_width = 350
-        max_width = 600
-        popup_width = max(min_width, min(estimated_width, max_width))
-
-        # Positioneer pop-up (opgeslagen positie of centrum)
-        x, y = get_popup_position(popup_width, popup_height)
-        popup.geometry(f"{popup_width}x{popup_height}+{x}+{y}")
-
         # Geen resize en altijd bovenop
         popup.resizable(False, False)
         popup.attributes('-topmost', True)
-
-        _bind_drag_save(popup)
 
         # Frame voor content
         frame = tk.Frame(popup, bg='white')
@@ -1461,6 +1422,15 @@ def show_success_popup(word, article=None, word_info=None, gender=None):
                 popup.focus_set()
                 popup.bind('<Return>', lambda e: popup.destroy())
 
+        # Meet de werkelijk benodigde grootte pas nu alle inhoud is opgebouwd.
+        # Minimum 400x160 behoudt het oorspronkelijke uiterlijk bij korte inhoud.
+        popup.update_idletasks()
+        popup_width = max(400, min(popup.winfo_reqwidth(), 600))
+        popup_height = max(160, popup.winfo_reqheight())
+        x, y = get_popup_position(popup_width, popup_height)
+        popup.geometry(f"{popup_width}x{popup_height}+{x}+{y}")
+        _bind_drag_save(popup)
+
         popup.deiconify()
         auto_close[0] = popup.after(3000, popup.destroy)
 
@@ -1495,6 +1465,7 @@ def show_failure_popup(word, error_message=None, alternatief_info=None):
 
         # Custom dialog
         dialog = tk.Toplevel(root)
+        dialog.withdraw()
         dialog.title("Niet gevonden")
         dialog.resizable(False, False)
         dialog.attributes('-topmost', True)
@@ -1503,39 +1474,6 @@ def show_failure_popup(word, error_message=None, alternatief_info=None):
 
         # Invoervak tonen tenzij het een 'Gebruik ...' bericht is
         show_entry = not (error_message and error_message.startswith("Gebruik "))
-
-        # Bepaal hoogte op basis van inhoud
-        base_height = 180  # Basishoogte voor titel, knoppen en footer
-
-        # Check of er suggesties zijn
-        has_suggestions = error_message and error_message.startswith("Bedoelde u:")
-        if has_suggestions:
-            # Tel aantal suggesties
-            suggestions_text = error_message.replace("Bedoelde u:", "").strip()
-            suggestions = [s.strip() for s in suggestions_text.split('/')]
-            num_suggestions = min(len(suggestions), 3)  # Max 3
-            # Voeg 30 pixels per suggestie toe + 30 voor label "Bedoelde u:"
-            extra_height = 30 + (num_suggestions * 30)
-        elif error_message:
-            # Voor normale foutmelding zoals "Gebruik 'pH'"
-            extra_height = 30
-        else:
-            # Bij geen foutmelding
-            extra_height = 0
-
-        if alternatief_info:
-            extra_height += 50
-
-        if show_entry:
-            extra_height += 55  # Invoervak + Zoek opnieuw-knop
-
-        total_height = base_height + extra_height
-
-        # Positioneer pop-up (opgeslagen positie of centrum)
-        x, y = get_popup_position(450, total_height)
-        dialog.geometry(f"450x{total_height}+{x}+{y}")
-
-        _bind_drag_save(dialog)
 
         outer_frame = tk.Frame(dialog)
         outer_frame.pack(fill='x', padx=15, pady=(15, 0))
@@ -1641,8 +1579,9 @@ def show_failure_popup(word, error_message=None, alternatief_info=None):
 
         # Alternatieve witte spelling (Prisma)
         if alternatief_info:
-            alt_word, _, alt_url = alternatief_info
-            tk.Label(text_frame, text="Alternatieve witte spelling:", font=("Arial", 10, "italic")).pack(anchor='w', pady=(5, 0))
+            alt_word, _, alt_url, soort = alternatief_info
+            alt_label = "Wel in het Witte Boekje:" if soort == 'alleen_wit' else "Alternatieve witte spelling:"
+            tk.Label(text_frame, text=alt_label, font=("Arial", 10, "italic")).pack(anchor='w', pady=(5, 0))
             alt_link = tk.Label(
                 text_frame, text=alt_word,
                 fg="blue", cursor="hand2", font=("Arial", 10, "underline")
@@ -1655,9 +1594,9 @@ def show_failure_popup(word, error_message=None, alternatief_info=None):
         tk.Label(dialog, text="Wilt u het oorspronkelijke woord opzoeken?",
                  pady=5).pack(pady=(15, 0))
 
-        # Buttonsframe
+        # Buttonsframe; ondermarge 25 = bovenmarge (outer_frame 15 + interne pady koptekst 10)
         button_frame = tk.Frame(dialog)
-        button_frame.pack(pady=10)
+        button_frame.pack(pady=(10, 25))
 
         def yes_action():
             os.startfile(url_to_open)
@@ -1680,6 +1619,15 @@ def show_failure_popup(word, error_message=None, alternatief_info=None):
         no_button.bind('<Return>', lambda e: no_action())
         yes_button.bind('<Return>', lambda e: yes_action())
         dialog.bind('<Escape>', lambda e: no_action())
+
+        # Meet de werkelijk benodigde grootte pas nu alle inhoud is opgebouwd
+        dialog.update_idletasks()
+        dialog_width = max(450, min(dialog.winfo_reqwidth(), 600))
+        dialog_height = dialog.winfo_reqheight()
+        x, y = get_popup_position(dialog_width, dialog_height)
+        dialog.geometry(f"{dialog_width}x{dialog_height}+{x}+{y}")
+        _bind_drag_save(dialog)
+        dialog.deiconify()
 
         root.wait_window(dialog)
 
